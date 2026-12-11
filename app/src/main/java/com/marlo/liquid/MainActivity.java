@@ -59,7 +59,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private static final String[] STYLES = {"Neon", "Paint", "Metallic", "Heat"};
     private static final String[] SPEED_LABELS = {"Медленно", "Средне", "Быстро"};
     private static final double[] FADE_VALUES = {.990, .983, .965};
-    private static final double[] BUBBLE_SPEEDS = {.65, 1, 1.35};
+    private static final double[] BUBBLE_DELAYS = {.95, .65, .42};
     private static final String[] DURATIONS = {"Без ограничения", "5 минут", "10 минут", "20 минут", "30 минут"};
     private static final int[] MINUTES = {0, 5, 10, 20, 30};
 
@@ -640,7 +640,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
         runScript("window.marlo.configure({style:" + settingIndex("style", STYLES.length, 0)
                 + ",intensity:" + prefs.getInt("intensity", 100) / 100.0
                 + ",fade:" + FADE_VALUES[settingIndex("fade", FADE_VALUES.length, 1)]
-                + ",bubbleSpeed:" + BUBBLE_SPEEDS[settingIndex("bubble_speed", BUBBLE_SPEEDS.length, 0)]
+                + ",bubbleDelay:" + BUBBLE_DELAYS[settingIndex("bubble_speed", BUBBLE_DELAYS.length, 0)]
                 + ",sound:" + prefs.getBoolean("sound", false)
                 + ",vibration:" + prefs.getBoolean("vibration", false) + "})");
     }

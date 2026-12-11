@@ -8,8 +8,7 @@
     ['236,207,148', '232,154,186'],
     ['130,220,196', '124,174,233']
   ];
-  const maxBubbles = 18;
-  const maxBursts = 24;
+  const appearTime = .23;
   const burstTime = .38;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const tint = (color, opacity) => 'rgba(' + color + ',' + opacity + ')';
@@ -55,22 +54,23 @@
   window.createBubbles = function (canvas) {
     const ctx = canvas.getContext('2d', { alpha: false });
     const sprites = colors.map(sprite);
-    const bubbles = [];
-    const bursts = [];
     let background, width, height, unit;
+    let bubble = null, burst = null, previousPosition = null;
+    let sincePop = Infinity;
     let nextColor = 0;
 
     function render(intensity) {
       ctx.fillStyle = background;
       ctx.fillRect(0, 0, width, height);
-      for (const bubble of bubbles) {
-        const size = bubble.radius * 192 / 78;
-        const fade = Math.min(1, (bubble.life - bubble.age) / 1.4);
-        ctx.globalAlpha = clamp(intensity * .94 * fade, 0, 1);
+      if (bubble) {
+        const progress = bubble.age / appearTime;
+        const ease = 1 - (1 - progress) ** 2;
+        const size = bubble.radius * 192 / 78 * (.90 + ease * .10);
+        ctx.globalAlpha = clamp(intensity * (.66 + ease * .28), 0, 1);
         ctx.drawImage(sprites[bubble.color], bubble.x - size / 2, bubble.y - size / 2, size, size);
       }
 
-      for (const burst of bursts) {
+      if (burst) {
         const t = burst.age / burstTime;
         const spread = burst.radius * (.82 + t * .73);
         ctx.globalAlpha = Math.min(intensity, 1) * (1 - t) * .69;
@@ -103,49 +103,43 @@
       background.addColorStop(0, '#152434');
       background.addColorStop(.66, '#101b29');
       background.addColorStop(1, '#0b131e');
-      bubbles.length = 0;
-      bursts.length = 0;
+      bubble = null;
+      burst = null;
+      sincePop = Infinity;
       render(1);
     }
 
-    function spawn(x, y) {
-      const color = nextColor++ % colors.length;
-      const radius = Math.min(unit * .22, clamp(unit * (.058 + Math.random() * .025), 22, 56));
-      const phase = Math.random() * Math.PI * 2;
-      bubbles.push({
-        color, radius, phase,
-        x: clamp(x, radius, width - radius),
-        y: clamp(y, radius, height - radius),
-        age: 0,
-        lift: unit * (.045 + Math.random() * .014),
-        life: 12 + Math.random() * 3,
-      });
+    function spawn() {
+      const radius = Math.min(unit * .18, clamp(unit * (.083 + Math.random() * .021), 27, 66));
+      const margin = Math.min(unit * .32, radius + Math.max(unit * .035, 12));
+      let x, y;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        x = margin + Math.random() * (width - margin * 2);
+        y = margin + Math.random() * (height - margin * 2);
+        if (!previousPosition || Math.hypot(x - previousPosition.x * width,
+          y - previousPosition.y * height) >= unit * .27) break;
+      }
+      previousPosition = { x: x / width, y: y / height };
+      bubble = { x, y, radius, age: 0, color: nextColor++ % colors.length };
     }
 
-    function pop(index) {
-      const [bubble] = bubbles.splice(index, 1);
-      if (bursts.length === maxBursts) bursts.shift();
-      bursts.push({ x: bubble.x, y: bubble.y, radius: bubble.radius,
-        color: bubble.color, angle: bubble.phase, age: 0 });
-      return bubble.color;
+    function pop() {
+      burst = { ...bubble, angle: Math.random() * Math.PI * 2, age: 0 };
+      bubble = null;
+      sincePop = 0;
+      return burst.color;
     }
 
-    function hit(x, y, bubble) {
+    function hit(x, y) {
       return (x - bubble.x) ** 2 + (y - bubble.y) ** 2 <= (bubble.radius + 5) ** 2;
     }
 
     function tap(x, y) {
-      x *= width;
-      y *= height;
-      for (let i = bubbles.length - 1; i >= 0; i--) {
-        if (hit(x, y, bubbles[i])) return pop(i);
-      }
-      if (bubbles.length === maxBubbles) bubbles.shift();
-      spawn(x, y);
-      return null;
+      return bubble && hit(x * width, y * height) ? pop() : null;
     }
 
     function swipe(fromX, fromY, x, y) {
+      if (!bubble) return null;
       fromX *= width;
       fromY *= height;
       const dx = x * width - fromX;
@@ -153,51 +147,30 @@
       const distanceSquared = dx * dx + dy * dy;
       if (distanceSquared < 9) return null;
 
-      let lastPop = null;
-      for (let i = bubbles.length - 1; i >= 0; i--) {
-        const bubble = bubbles[i];
-        const t = clamp(((bubble.x - fromX) * dx + (bubble.y - fromY) * dy) / distanceSquared, 0, 1);
-        if (hit(fromX + t * dx, fromY + t * dy, bubble)) lastPop = pop(i);
-      }
-      return lastPop;
+      const t = clamp(((bubble.x - fromX) * dx + (bubble.y - fromY) * dy) / distanceSquared, 0, 1);
+      return hit(fromX + t * dx, fromY + t * dy) ? pop() : null;
     }
 
-    function frame(dt, touches, settings) {
-      const hadMotion = bubbles.length || bursts.length;
-      const speed = settings.bubbleSpeed;
-      const interval = .62 / speed;
-
-      for (const touch of touches) {
-        touch.hold += dt;
-        if (touch.hold >= interval) {
-          touch.hold -= interval;
-          if (bubbles.length < maxBubbles) {
-            const offset = (nextColor % 3 - 1) * unit * .073;
-            spawn(touch.x * width + offset, touch.y * height);
-          }
+    function frame(dt, settings, redraw) {
+      if (bubble) {
+        if (bubble.age >= appearTime) {
+          if (redraw) render(settings.intensity);
+          return false;
         }
+        bubble.age = Math.min(appearTime, bubble.age + dt);
+        render(settings.intensity);
+        return bubble.age < appearTime;
       }
 
-      for (let i = bubbles.length - 1; i >= 0; i--) {
-        const bubble = bubbles[i];
-        bubble.age += dt;
-        if (bubble.age >= bubble.life || bubble.y < -bubble.radius - 4) {
-          bubbles.splice(i, 1);
-          continue;
-        }
-        bubble.x = clamp(bubble.x + Math.sin(bubble.phase + bubble.age * 1.4) * unit * .028 * dt,
-          bubble.radius, width - bubble.radius);
-        bubble.y -= bubble.lift * dt * speed;
+      sincePop += dt;
+      const hadBurst = Boolean(burst);
+      if (burst) {
+        burst.age += dt;
+        if (burst.age >= burstTime) burst = null;
       }
-
-      for (let i = bursts.length - 1; i >= 0; i--) {
-        bursts[i].age += dt;
-        if (bursts[i].age >= burstTime) bursts.splice(i, 1);
-      }
-
-      const active = bubbles.length > 0 || bursts.length > 0;
-      if (active || hadMotion) render(settings.intensity);
-      return active;
+      if (sincePop >= settings.bubbleDelay) spawn();
+      if (bubble || hadBurst) render(settings.intensity);
+      return true;
     }
 
     return { resize, frame, tap, swipe };

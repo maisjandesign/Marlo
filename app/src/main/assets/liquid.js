@@ -6,7 +6,7 @@
   const corners = new Set();
   const touches = new Map();
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  const settings = { style: 0, intensity: 1, fade: .983, sound: false, vibration: false, bubbleSpeed: .65 };
+  const settings = { style: 0, intensity: 1, fade: .983, sound: false, vibration: false, bubbleDelay: .95 };
   const native = window.MarloNative;
   const query = new URLSearchParams(location.search);
   const bubbleMode = query.get('mode') === 'bubbles';
@@ -31,6 +31,7 @@
     height = Math.max(1, canvas.clientHeight);
     if (bubbleMode) {
       bubbles.resize(width, height);
+      schedule();
       return;
     }
     try {
@@ -137,7 +138,7 @@
       const { x, y } = point(event);
       if (bubbleMode) {
         popFeedback(bubbles.tap(x, y));
-        touches.set(event.pointerId, { x, y, hold: 0 });
+        touches.set(event.pointerId, { x, y });
         schedule();
         return;
       }
@@ -203,7 +204,8 @@
     }
 
     if (bubbleMode) {
-      const active = bubbles.frame(dt, touches.values(), settings);
+      const active = bubbles.frame(dt, settings, dirty);
+      dirty = false;
       if (active || touches.size) schedule();
       else lastFrame = -1;
       return;
@@ -261,7 +263,7 @@
       if (typeof values.style === 'number') settings.style = Math.round(clamp(values.style, 0, 3));
       if (typeof values.intensity === 'number') settings.intensity = clamp(values.intensity, .25, 1.35);
       if (typeof values.fade === 'number') settings.fade = clamp(values.fade, .955, .992);
-      if (typeof values.bubbleSpeed === 'number') settings.bubbleSpeed = clamp(values.bubbleSpeed, .65, 1.35);
+      if (typeof values.bubbleDelay === 'number') settings.bubbleDelay = clamp(values.bubbleDelay, .42, .95);
       settings.sound = values.sound === true;
       settings.vibration = values.vibration === true;
       dirty = true;
