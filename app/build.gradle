@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+def signingFile = providers.environmentVariable('MARLO_KEYSTORE_FILE')
+def signingPassword = providers.environmentVariable('MARLO_KEYSTORE_PASSWORD')
+if (signingFile.isPresent() != signingPassword.isPresent()) {
+    throw new GradleException('Set both MARLO_KEYSTORE_FILE and MARLO_KEYSTORE_PASSWORD.')
+}
+
+android {
+    namespace 'com.marlo.liquid'
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+
+    defaultConfig {
+        applicationId 'com.marlo.liquid'
+        minSdk 26
+        targetSdk 34
+        versionCode 5
+        versionName '0.5.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        if (signingFile.isPresent()) {
+            marlo {
+                storeFile = file(signingFile.get())
+                storeType = 'PKCS12'
+                storePassword = signingPassword.get()
+                keyAlias = 'marlo'
+                keyPassword = signingPassword.get()
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (signingFile.isPresent()) {
+                signingConfig = signingConfigs.marlo
+            }
+        }
+    }
+}

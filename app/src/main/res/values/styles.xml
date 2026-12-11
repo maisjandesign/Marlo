@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Marlo</string>
+    <string name="setting_percent">%1$s · %2$d%%</string>
+    <style name="Theme.Marlo" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#C0ADFF</item>
+        <item name="android:windowBackground">#0A0C15</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

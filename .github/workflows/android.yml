@@ -1,0 +1,61 @@
+name: Build Marlo APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check Android project
+        run: ./gradlew --no-daemon :app:lintDebug
+      - name: Build and verify APK
+        id: apk
+        shell: bash
+        env:
+          MARLO_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.MARLO_KEYSTORE_BASE64 || '' }}
+          MARLO_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.MARLO_KEYSTORE_PASSWORD || '' }}
+        run: |
+          if [[ -n "$MARLO_KEYSTORE_BASE64" || -n "$MARLO_KEYSTORE_PASSWORD" ]]; then
+            if [[ -z "$MARLO_KEYSTORE_BASE64" || -z "$MARLO_KEYSTORE_PASSWORD" ]]; then
+              echo "::error::Configure both Marlo signing secrets."
+              exit 1
+            fi
+            umask 077
+            export MARLO_KEYSTORE_FILE
+            MARLO_KEYSTORE_FILE="$(mktemp)"
+            trap 'rm -f "$MARLO_KEYSTORE_FILE"' EXIT
+            printf '%s' "$MARLO_KEYSTORE_BASE64" | base64 --decode > "$MARLO_KEYSTORE_FILE"
+            unset MARLO_KEYSTORE_BASE64
+            ./gradlew --no-daemon :app:assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk Marlo-Liquid.apk
+          else
+            unset MARLO_KEYSTORE_PASSWORD
+            echo "::notice::Signing secrets unavailable. This debug APK is for testing only."
+            ./gradlew --no-daemon :app:assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk Marlo-Liquid-debug.apk
+          fi
+          for apk in Marlo-Liquid*.apk; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+            echo "file=$apk" >> "$GITHUB_OUTPUT"
+            echo "artifact=${apk%.apk}" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.artifact }}
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error
