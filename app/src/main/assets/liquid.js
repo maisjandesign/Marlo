@@ -6,10 +6,12 @@
   const corners = new Set();
   const touches = new Map();
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  const settings = { style: 0, intensity: 1, fade: .983, sound: false, vibration: false };
+  const settings = { style: 0, intensity: 1, fade: .983, sound: false, vibration: false, bubbleSpeed: .65 };
   const native = window.MarloNative;
+  const query = new URLSearchParams(location.search);
+  const bubbleMode = query.get('mode') === 'bubbles';
   let canvas = document.querySelector('canvas');
-  let engine, paused = false, width = 1, height = 1;
+  let engine, bubbles, paused = Boolean(native), width = 1, height = 1;
   let trail = [], frameId = 0, cornerStarted = -1, lastFrame = -1;
   let idleSeconds = 0, dirty = true, ink = false, sequence = 0;
   let audio, lastNote = -Infinity;
@@ -27,6 +29,10 @@
   function resize() {
     width = Math.max(1, canvas.clientWidth);
     height = Math.max(1, canvas.clientHeight);
+    if (bubbleMode) {
+      bubbles.resize(width, height);
+      return;
+    }
     try {
       engine.resize(width, height);
       engine.render(settings);
@@ -52,7 +58,7 @@
     resize();
   }
 
-  function tone(index) {
+  function tone(index, pop = false) {
     const now = performance.now();
     if (!settings.sound || now - lastNote < 160) return;
     const Audio = window.AudioContext || window.webkitAudioContext;
@@ -63,10 +69,12 @@
       const oscillator = audio.createOscillator();
       const volume = audio.createGain();
       const start = audio.currentTime;
-      oscillator.frequency.value = notes[index];
+      const end = start + (pop ? .16 : .31);
+      oscillator.frequency.setValueAtTime(notes[index], start);
+      if (pop) oscillator.frequency.exponentialRampToValueAtTime(notes[index] * .65, end);
       volume.gain.setValueAtTime(.0001, start);
-      volume.gain.exponentialRampToValueAtTime(.026, start + .042);
-      volume.gain.exponentialRampToValueAtTime(.0001, start + .31);
+      volume.gain.exponentialRampToValueAtTime(pop ? .018 : .026, start + (pop ? .017 : .042));
+      volume.gain.exponentialRampToValueAtTime(.0001, end);
       oscillator.connect(volume);
       volume.connect(audio.destination);
       oscillator.onended = () => {
@@ -74,11 +82,17 @@
         volume.disconnect();
       };
       oscillator.start(start);
-      oscillator.stop(start + .32);
+      oscillator.stop(end + .01);
       lastNote = now;
     } catch (error) {
       console.debug('Audio unavailable:', error);
     }
+  }
+
+  function popFeedback(color) {
+    if (color === null) return;
+    tone(color, true);
+    if (settings.vibration && native) native.feedback();
   }
 
   function point(event) {
@@ -121,6 +135,12 @@
       if (paused || event.button !== 0 || touches.size >= 12) return;
       canvas.setPointerCapture(event.pointerId);
       const { x, y } = point(event);
+      if (bubbleMode) {
+        popFeedback(bubbles.tap(x, y));
+        touches.set(event.pointerId, { x, y, hold: 0 });
+        schedule();
+        return;
+      }
       const index = sequence++ % colors.length;
       const color = colors[index];
       touches.set(event.pointerId, { x, y, color, time: event.timeStamp });
@@ -134,6 +154,14 @@
       const touch = touches.get(event.pointerId);
       if (!touch || paused) return;
       const { x, y } = point(event);
+      if (bubbleMode) {
+        popFeedback(bubbles.swipe(touch.x, touch.y, x, y));
+        touch.x = x;
+        touch.y = y;
+        if (!cornerPair()) cornerStarted = -1;
+        schedule();
+        return;
+      }
       const short = Math.min(width, height);
       const dx = x - touch.x;
       const dy = y - touch.y;
@@ -172,6 +200,13 @@
       }
     } else {
       cornerStarted = -1;
+    }
+
+    if (bubbleMode) {
+      const active = bubbles.frame(dt, touches.values(), settings);
+      if (active || touches.size) schedule();
+      else lastFrame = -1;
+      return;
     }
 
     const batch = [];
@@ -223,9 +258,10 @@
 
   window.marlo = {
     configure(values) {
-      settings.style = Math.round(clamp(values.style, 0, 3));
-      settings.intensity = clamp(values.intensity, .25, 1.35);
-      settings.fade = clamp(values.fade, .955, .992);
+      if (typeof values.style === 'number') settings.style = Math.round(clamp(values.style, 0, 3));
+      if (typeof values.intensity === 'number') settings.intensity = clamp(values.intensity, .25, 1.35);
+      if (typeof values.fade === 'number') settings.fade = clamp(values.fade, .955, .992);
+      if (typeof values.bubbleSpeed === 'number') settings.bubbleSpeed = clamp(values.bubbleSpeed, .65, 1.35);
       settings.sound = values.sound === true;
       settings.vibration = values.vibration === true;
       dirty = true;
@@ -242,7 +278,14 @@
     }
   };
 
-  if (new URLSearchParams(location.search).get('renderer') === 'cpu') {
+  if (bubbleMode) {
+    document.title = 'Marlo · Пузыри';
+    canvas.setAttribute('aria-label', 'Пузыри');
+    canvas.dataset.renderer = 'bubbles';
+    bubbles = window.createBubbles(canvas);
+    bindCanvas();
+    resize();
+  } else if (query.get('renderer') === 'cpu') {
     useCpu();
   } else {
     try {

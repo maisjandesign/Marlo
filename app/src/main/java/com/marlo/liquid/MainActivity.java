@@ -34,6 +34,8 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -42,7 +44,6 @@ import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.widget.ArrayAdapter;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -53,9 +54,12 @@ import java.util.Set;
 public final class MainActivity extends Activity implements SensorEventListener {
     private static final String ORIGIN = "https://marlo.invalid";
     private static final String ENTRY = ORIGIN + "/index.html";
+    private static final int BUBBLES = 1;
+    private static final String[] MODES = {"Liquid", "Пузыри"};
     private static final String[] STYLES = {"Neon", "Paint", "Metallic", "Heat"};
-    private static final String[] FADES = {"Медленно", "Средне", "Быстро"};
+    private static final String[] SPEED_LABELS = {"Медленно", "Средне", "Быстро"};
     private static final double[] FADE_VALUES = {.990, .983, .965};
+    private static final double[] BUBBLE_SPEEDS = {.65, 1, 1.35};
     private static final String[] DURATIONS = {"Без ограничения", "5 минут", "10 минут", "20 минут", "30 минут"};
     private static final int[] MINUTES = {0, 5, 10, 20, 30};
 
@@ -135,6 +139,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
                         case "/index.html": type = "text/html"; break;
                         case "/liquid.css": type = "text/css"; break;
                         case "/liquid.js":
+                        case "/bubbles.js":
                         case "/gpu.js":
                         case "/cpu.js": type = "text/javascript"; break;
                         default: type = null;
@@ -153,7 +158,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
             @Override
             public void onPageFinished(WebView container, String url) {
-                if (web != container || !url.startsWith(ENTRY)) return;
+                if (web != container || !gameUrl().equals(url)) return;
                 webReady = true;
                 applySettings();
                 syncPlay();
@@ -179,7 +184,12 @@ public final class MainActivity extends Activity implements SensorEventListener 
         });
         view.addJavascriptInterface(new Bridge(), "MarloNative");
         setContentView(view);
-        view.loadUrl(forceCpu ? ENTRY + "?renderer=cpu" : ENTRY);
+        view.loadUrl(gameUrl());
+    }
+
+    private String gameUrl() {
+        if (settingIndex("mode", MODES.length, 0) == BUBBLES) return ENTRY + "?mode=bubbles";
+        return forceCpu ? ENTRY + "?renderer=cpu" : ENTRY;
     }
 
     private void immersive() {
@@ -475,12 +485,35 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private void showSettings() {
         LinearLayout body = column();
-        body.addView(label("Режим · Liquid"));
+        int currentMode = settingIndex("mode", MODES.length, 0);
+        Spinner game = select(body, "Режим", MODES, currentMode);
 
-        Spinner style = select(body, "Визуальный стиль", STYLES, settingIndex("style", STYLES.length, 0));
+        LinearLayout liquidOptions = new LinearLayout(this);
+        liquidOptions.setOrientation(LinearLayout.VERTICAL);
+        body.addView(liquidOptions);
+        Spinner style = select(liquidOptions, "Визуальный стиль", STYLES, settingIndex("style", STYLES.length, 0));
+        Spinner fade = select(liquidOptions, "Растворение жидкости", SPEED_LABELS,
+                settingIndex("fade", SPEED_LABELS.length, 1));
+
+        LinearLayout bubbleOptions = new LinearLayout(this);
+        bubbleOptions.setOrientation(LinearLayout.VERTICAL);
+        body.addView(bubbleOptions);
+        Spinner bubbleSpeed = select(bubbleOptions, "Темп пузырей", SPEED_LABELS,
+                settingIndex("bubble_speed", SPEED_LABELS.length, 0));
+        liquidOptions.setVisibility(currentMode == BUBBLES ? View.GONE : View.VISIBLE);
+        bubbleOptions.setVisibility(currentMode == BUBBLES ? View.VISIBLE : View.GONE);
+        game.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                liquidOptions.setVisibility(position == BUBBLES ? View.GONE : View.VISIBLE);
+                bubbleOptions.setVisibility(position == BUBBLES ? View.VISIBLE : View.GONE);
+            }
+
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+
         SeekBar brightness = slider(body, "Яркость экрана", 15, 100, prefs.getInt("brightness", 65));
         SeekBar intensity = slider(body, "Интенсивность эффектов", 25, 135, prefs.getInt("intensity", 100));
-        Spinner fade = select(body, "Растворение жидкости", FADES, settingIndex("fade", FADES.length, 1));
         Spinner limit = select(body, "Длительность сессии", DURATIONS, settingIndex("limit", DURATIONS.length, 0));
         Switch sound = toggle(body, "Звук", "sound");
         Switch vibration = toggle(body, "Вибрация", "vibration");
@@ -492,12 +525,15 @@ public final class MainActivity extends Activity implements SensorEventListener 
                 .setView(scroll)
                 .setNegativeButton("Назад", (ignored, which) -> showOptions())
                 .setPositiveButton("Сохранить", (ignored, which) -> {
+                    int selectedMode = game.getSelectedItemPosition();
                     int selectedLimit = limit.getSelectedItemPosition();
                     boolean changedLimit = selectedLimit != settingIndex("limit", DURATIONS.length, 0);
-                    prefs.edit().putInt("style", style.getSelectedItemPosition())
+                    prefs.edit().putInt("mode", selectedMode)
+                            .putInt("style", style.getSelectedItemPosition())
                             .putInt("brightness", brightness.getProgress() + 15)
                             .putInt("intensity", intensity.getProgress() + 25)
                             .putInt("fade", fade.getSelectedItemPosition())
+                            .putInt("bubble_speed", bubbleSpeed.getSelectedItemPosition())
                             .putInt("limit", selectedLimit)
                             .putBoolean("sound", sound.isChecked())
                             .putBoolean("vibration", vibration.isChecked())
@@ -507,7 +543,12 @@ public final class MainActivity extends Activity implements SensorEventListener 
                         checkSession();
                     }
                     applyBrightness();
-                    applySettings();
+                    if (selectedMode != currentMode && web != null) {
+                        webReady = false;
+                        web.loadUrl(gameUrl());
+                    } else {
+                        applySettings();
+                    }
                     showOptions();
                 }).create();
         present(dialog, null);
@@ -598,7 +639,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private void applySettings() {
         runScript("window.marlo.configure({style:" + settingIndex("style", STYLES.length, 0)
                 + ",intensity:" + prefs.getInt("intensity", 100) / 100.0
-                + ",fade:" + FADE_VALUES[settingIndex("fade", FADES.length, 1)]
+                + ",fade:" + FADE_VALUES[settingIndex("fade", FADE_VALUES.length, 1)]
+                + ",bubbleSpeed:" + BUBBLE_SPEEDS[settingIndex("bubble_speed", BUBBLE_SPEEDS.length, 0)]
                 + ",sound:" + prefs.getBoolean("sound", false)
                 + ",vibration:" + prefs.getBoolean("vibration", false) + "})");
     }
